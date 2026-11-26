@@ -4,6 +4,8 @@ import br.com.fullcycle.domain.DomainEvent;
 import br.com.fullcycle.domain.event.Event;
 import br.com.fullcycle.domain.event.EventId;
 import br.com.fullcycle.domain.event.EventRepository;
+import br.com.fullcycle.domain.event.EventStatus;
+import br.com.fullcycle.domain.exceptions.ValidationException;
 import br.com.fullcycle.infrastructure.jpa.entities.EventEntity;
 import br.com.fullcycle.infrastructure.jpa.entities.OutboxEntity;
 import br.com.fullcycle.infrastructure.jpa.repositories.EventJpaRepository;
@@ -51,6 +53,12 @@ public class EventDatabaseRepository implements EventRepository {
     @Override
     @Transactional
     public Event update(Event event) {
+        final var current = eventJpaRepository.findLockedById(UUID.fromString(event.eventId().value()))
+                .orElseThrow(() -> new ValidationException("Event not found"));
+        if (current.cancelled()) {
+            throw new ValidationException(event.status() == EventStatus.CANCELLED
+                    ? "Event already cancelled" : "Event is cancelled");
+        }
         return save(event);
     }
 

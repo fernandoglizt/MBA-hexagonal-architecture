@@ -1,6 +1,7 @@
 package br.com.fullcycle.infrastructure.jpa.entities;
 
 import br.com.fullcycle.domain.event.Event;
+import br.com.fullcycle.domain.event.EventStatus;
 import br.com.fullcycle.domain.event.EventTicket;
 import jakarta.persistence.*;
 
@@ -27,6 +28,9 @@ public class EventEntity {
 
     private UUID partnerId;
 
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean cancelled;
+
     @OneToMany(cascade = CascadeType.ALL, fetch = FetchType.EAGER, mappedBy = "event")
     private Set<EventTicketEntity> tickets;
 
@@ -52,6 +56,7 @@ public class EventEntity {
                 UUID.fromString(event.partnerId().value())
         );
 
+        entity.cancelled = event.status() == EventStatus.CANCELLED;
         event.allTickets().forEach(entity::addTicket);
 
         return entity;
@@ -66,7 +71,8 @@ public class EventEntity {
                 this.partnerId().toString(),
                 this.tickets().stream()
                         .map(EventTicketEntity::toEventTicket)
-                        .collect(Collectors.toSet())
+                        .collect(Collectors.toSet()),
+                this.cancelled
         );
     }
 
@@ -112,6 +118,10 @@ public class EventEntity {
 
     public void setPartnerId(UUID partnerId) {
         this.partnerId = partnerId;
+    }
+
+    public boolean cancelled() {
+        return cancelled;
     }
 
     public Set<EventTicketEntity> tickets() {

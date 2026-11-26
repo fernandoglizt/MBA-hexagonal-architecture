@@ -1,6 +1,7 @@
 package br.com.fullcycle.infrastructure.rest;
 
 import br.com.fullcycle.domain.customer.Customer;
+import br.com.fullcycle.domain.event.Event;
 import br.com.fullcycle.domain.event.EventId;
 import br.com.fullcycle.domain.partner.Partner;
 import br.com.fullcycle.domain.customer.CustomerRepository;
@@ -20,9 +21,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Map;
 
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
@@ -108,5 +112,66 @@ class EventControllerTest {
 
         var actualEvent = eventRepository.eventOfId(EventId.with(eventId)).get();
         Assertions.assertEquals(1, actualEvent.allTickets().size());
+    }
+
+    @Test
+    void queriesAndCancelsEventsUsingBothRestPresenters() throws Exception {
+        final var id = eventRepository.create(Event.newEvent(
+                "Cinema", "2026-12-01", 10, disney)).eventId().value();
+        final var missing = EventId.unique().value();
+
+        mvc.perform(MockMvcRequestBuilders.get("/events/{id}", id))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.name").value("Cinema"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.status").value("ACTIVE"));
+
+        mvc.perform(MockMvcRequestBuilders.post("/events/{id}/cancel", id))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.status").value("CANCELLED"));
+
+        mvc.perform(MockMvcRequestBuilders.get("/events/{id}", id).header("X-Public", true))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.id").value(id))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.status").value("CANCELLED"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.name").doesNotExist());
+
+        mvc.perform(MockMvcRequestBuilders.get("/events/{id}", missing))
+                .andExpect(MockMvcResultMatchers.status().isNotFound())
+                .andExpect(MockMvcResultMatchers.content().string(""));
+        mvc.perform(MockMvcRequestBuilders.get("/events/{id}", missing).header("X-Public", true))
+                .andExpect(MockMvcResultMatchers.status().isNotFound())
+                .andExpect(MockMvcResultMatchers.content().string(""));
+
+        mvc.perform(MockMvcRequestBuilders.post("/events/{id}/cancel", id))
+                .andExpect(MockMvcResultMatchers.status().isUnprocessableEntity())
+                .andExpect(MockMvcResultMatchers.content().string("Event already cancelled"));
+        mvc.perform(MockMvcRequestBuilders.post("/events/{id}/cancel", missing))
+                .andExpect(MockMvcResultMatchers.status().isUnprocessableEntity())
+                .andExpect(MockMvcResultMatchers.content().string("Event not found"));
+    }
+
+    @Test
+    void queriesAndCancelsAnEventOverGraphQl() throws Exception {
+        final var id = eventRepository.create(Event.newEvent(
+                "Cinema", "2026-12-01", 10, disney)).eventId().value();
+        mvc.perform(MockMvcRequestBuilders.asyncDispatch(graphQl(
+                        "mutation($id: ID!) { cancelEvent(id: $id) { id status } }", id)))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data.cancelEvent.id").value(id))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data.cancelEvent.status").value("CANCELLED"));
+
+        mvc.perform(MockMvcRequestBuilders.asyncDispatch(graphQl(
+                        "query($id: ID!) { eventOfId(id: $id) { name status } }", id)))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data.eventOfId.name").value("Cinema"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.data.eventOfId.status").value("CANCELLED"));
+    }
+
+    private MvcResult graphQl(final String query, final String id) throws Exception {
+        return mvc.perform(MockMvcRequestBuilders.post("/graphql")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("query", query, "variables", Map.of("id", id)))))
+                .andExpect(MockMvcResultMatchers.request().asyncStarted())
+                .andReturn();
     }
 }
